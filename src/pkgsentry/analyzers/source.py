@@ -123,25 +123,101 @@ def fold_strings(text: str) -> str | None:
     return None if folded == text else folded
 
 
-def _split_strings(path: str, text: str, install_time: bool, existing: list[Finding]) -> list[Finding]:
-    """Behaviour that only shows up once split strings are joined. Splitting a
-    suspicious string is itself a sign of intent, so those findings are raised one level."""
-    folded = fold_strings(text)
-    if folded is None:
+# "\x63\x68..." / "\u0063..." runs, String.fromCharCode(99, 104, ...),
+# Buffer.from('6368..', 'hex'), Buffer.from('Y2hp..', 'base64'), atob('Y2hp..')
+ESCAPE_RUN = re.compile(r"(?:\\x[0-9a-fA-F]{2}|\\u[0-9a-fA-F]{4}){4,}")
+CHARCODES = re.compile(
+    r"String\.fromCharCode\(\s*((?:0x[0-9a-fA-F]+|\d+)(?:\s*,\s*(?:0x[0-9a-fA-F]+|\d+)){3,})\s*\)")
+BUFFER_DECODE = re.compile(
+    r"""Buffer\.from\(\s*(['"])([A-Za-z0-9+/=]{8,})\1\s*,\s*(['"])(hex|base64)\3\s*\)"""
+    r"""(?:\s*\.\s*toString\(\s*(?:(['"])utf-?8\5)?\s*\))?""")
+ATOB = re.compile(r"""\batob\(\s*(['"])([A-Za-z0-9+/=]{8,})\1\s*\)""")
+
+
+def _safe_literal(decoded: str) -> str | None:
+    """Quote decoded text so it can stand in for the expression that produced it,
+    or None if it isn't plain printable text."""
+    if not decoded or any(c in decoded for c in "'\"\\\n\r`") or not decoded.isprintable():
+        return None
+    return f"'{decoded}'"
+
+
+def decode_strings(text: str) -> str | None:
+    """Replace encoded strings with their decoded text, in place, so rules see
+    require('child_process') instead of require('\\x63\\x68...'). None if nothing changed."""
+    def escapes(m: re.Match) -> str:
+        try:
+            decoded = m.group(0).encode().decode("unicode_escape")
+        except UnicodeDecodeError:
+            return m.group(0)
+        bad = any(c in decoded for c in "'\"\\\n\r`") or not decoded.isprintable()
+        return m.group(0) if bad else decoded
+
+    def charcodes(m: re.Match) -> str:
+        try:
+            decoded = "".join(chr(int(n, 0)) for n in re.split(r"\s*,\s*", m.group(1)))
+        except (ValueError, OverflowError):
+            return m.group(0)
+        return _safe_literal(decoded) or m.group(0)
+
+    def buffer(m: re.Match) -> str:
+        raw = m.group(2)
+        try:
+            data = bytes.fromhex(raw) if m.group(4) == "hex" else base64.b64decode(
+                raw + "=" * (-len(raw) % 4), validate=True)
+            return _safe_literal(data.decode("utf-8")) or m.group(0)
+        except (ValueError, binascii.Error, UnicodeDecodeError):
+            return m.group(0)
+
+    def atob(m: re.Match) -> str:
+        raw = m.group(2)
+        try:
+            decoded = base64.b64decode(raw + "=" * (-len(raw) % 4), validate=True).decode("utf-8")
+        except (ValueError, binascii.Error, UnicodeDecodeError):
+            return m.group(0)
+        return _safe_literal(decoded) or m.group(0)
+
+    out = text
+    if "\\x" in out or "\\u" in out:
+        out = ESCAPE_RUN.sub(escapes, out)
+    if "fromCharCode" in out:
+        out = CHARCODES.sub(charcodes, out)
+    if "Buffer.from" in out:
+        out = BUFFER_DECODE.sub(buffer, out)
+    if "atob(" in out:
+        out = ATOB.sub(atob, out)
+    return None if out == text else out
+
+
+def _deobfuscated(path: str, text: str, install_time: bool, existing: list[Finding]) -> list[Finding]:
+    """Behaviour that only shows up once encoded strings are decoded and split strings
+    joined. Hiding a suspicious string is itself a sign of intent, so those findings
+    are raised one level and the technique is reported."""
+    decoded = decode_strings(text)
+    folded = fold_strings(decoded if decoded is not None else text)
+    final = folded if folded is not None else decoded
+    if final is None:
         return []
     seen = {f.rule for f in existing}
-    hits = [f for f in scan_text(path, folded, install_time, fold=False)
+    hits = [f for f in scan_text(path, final, install_time, fold=False)
             if f.rule not in seen and f.severity > Severity.INFO]
     if not hits:
         return []
-    out = [replace(f, severity=f.severity.bump(),
-                   message=f"{f.message} (hidden by splitting the string into pieces)") for f in hits]
+    how = " and ".join(t for t, used in (("encoding it", decoded is not None),
+                                         ("splitting it into pieces", folded is not None)) if used)
+    out = [replace(f, severity=f.severity.bump(), message=f"{f.message} (hidden by {how})")
+           for f in hits]
     first = min(hits, key=lambda f: f.line or 0)
-    out.append(Finding(
-        "split-string-evasion", Category.OBFUSCATION, Severity.MEDIUM,
-        "splits a suspicious string into pieces so that simple searches miss it",
-        file=path, line=first.line, evidence=first.evidence, install_time=install_time,
-        snippet=first.snippet))
+    for rule, used, msg in (
+        ("encoded-string-evasion", decoded is not None,
+         "encodes a suspicious string (hex escapes, char codes or base64) so that simple searches miss it"),
+        ("split-string-evasion", folded is not None,
+         "splits a suspicious string into pieces so that simple searches miss it"),
+    ):
+        if used:
+            out.append(Finding(rule, Category.OBFUSCATION, Severity.MEDIUM, msg, file=path,
+                               line=first.line, evidence=first.evidence,
+                               install_time=install_time, snippet=first.snippet))
     return out
 
 
@@ -197,7 +273,7 @@ def scan_text(path: str, text: str, install_time: bool, hidden: str | None = Non
     findings += _wallet_addresses(path, text, install_time)
     if not hidden and fold:
         findings += _obfuscation(path, text, bundle, install_time)
-        findings += _split_strings(path, text, install_time, findings)
+        findings += _deobfuscated(path, text, install_time, findings)
     return findings
 
 

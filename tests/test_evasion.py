@@ -53,3 +53,40 @@ def test_ordinary_concatenation_is_ok(scan):
     r = scan({"package.json": manifest(main="i.js"),
               "i.js": "module.exports = (n) => 'Hello, ' + n + '!' + ' Welcome' + ' back';\n"})
     assert r.verdict == Verdict.OK and "split-string-evasion" not in rules(r)
+
+
+# --- encoded strings -------------------------------------------------------------
+
+import pytest
+
+from pkgsentry.analyzers.source import decode_strings
+
+ENCODED_CHILD_PROCESS = {
+    "hex escapes": r'require("\x63\x68\x69\x6c\x64\x5f\x70\x72\x6f\x63\x65\x73\x73")',
+    "unicode escapes": r'require("\u0063\u0068\u0069\u006c\u0064_process")',
+    "char codes": "require(String.fromCharCode(99,104,105,108,100,95,112,114,111,99,101,115,115))",
+    "hex buffer": "require(Buffer.from('6368696c645f70726f63657373', 'hex').toString())",
+    "base64 buffer": "require(Buffer.from('Y2hpbGRfcHJvY2Vzcw==', 'base64').toString('utf8'))",
+    "atob": "require(atob('Y2hpbGRfcHJvY2Vzcw=='))",
+    "encoded and split": "require(atob('Y2hpbGRf') + 'process')",
+}
+
+
+@pytest.mark.parametrize("technique", ENCODED_CHILD_PROCESS)
+def test_encoded_module_names_are_decoded(scan, technique):
+    r = scan({"package.json": manifest(main="i.js"),
+              "i.js": f"// INERT FIXTURE\nconst c = {ENCODED_CHILD_PROCESS[technique]};\n"})
+    assert {"child-process", "encoded-string-evasion"} <= rules(r), technique
+    assert next(f for f in r.findings if f.rule == "child-process").line == 2
+
+
+def test_decoding_leaves_normal_text_alone():
+    # accented text, short escapes and non-text data are not rewritten
+    assert decode_strings(r"msg = 'caf\u00e9'; tab = '\x09';") is None
+    assert decode_strings("png = Buffer.from('89504e470d0a1a0a', 'hex');") is None
+
+
+def test_encoded_strings_without_suspicious_meaning_are_ok(scan):
+    r = scan({"package.json": manifest(main="i.js"),
+              "i.js": r"module.exports = '\u0048\u0065\u006c\u006c\u006f';" + "\n"})
+    assert r.verdict == Verdict.OK and "encoded-string-evasion" not in rules(r)
