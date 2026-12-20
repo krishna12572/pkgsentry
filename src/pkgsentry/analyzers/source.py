@@ -1,0 +1,198 @@
+"""Scan package code for malicious behaviour and obfuscation.
+
+Hidden payloads are a classic trick: the real code sits in a base64 string and
+is decoded at runtime, so a plain text search finds nothing. We decode long
+base64 strings ourselves and scan what is inside them too.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import re
+
+from ..context import ScanContext, is_bundle, is_test_or_example
+from ..models import Category, Finding, Severity
+from .rules import PRIVATE_IP, RULES, Rule
+
+MAX_HITS_PER_RULE_PER_FILE = 1
+MAX_DECODED_BLOBS = 40
+
+# Categories that matter more when the code runs automatically at install time.
+ESCALATE_AT_INSTALL = {
+    Category.EXEC, Category.NETWORK, Category.EXFIL, Category.CREDENTIALS,
+    Category.PERSISTENCE, Category.PROPAGATION, Category.RECON, Category.MINER,
+}
+
+OBFUSCATOR_IDS = re.compile(r"\b_0x[0-9a-fA-F]{4,6}\b")
+HEX_ESCAPES = re.compile(r"(?:\\x[0-9a-fA-F]{2}){40,}")
+CHARCODE_ARRAY = re.compile(r"String\.fromCharCode\(\s*(?:\d{2,3}\s*,\s*){20,}")
+BASE64_STRING = re.compile(r"""['"`]([A-Za-z0-9+/]{100,}={0,2})['"`]""")
+
+
+def comment_spans(text: str) -> list[tuple[int, int]]:
+    """Spans of // and /* */ comments in JavaScript, skipping over string literals.
+
+    Not a full parser: a regex literal containing quotes can confuse it. That only
+    makes code look like a string (still scanned), never like a comment, except
+    for '//' inside a regex literal, a known limitation noted in the README.
+    """
+    spans: list[tuple[int, int]] = []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c in "'\"`":
+            j = i + 1
+            while j < n and text[j] != c:
+                if text[j] == "\\":
+                    j += 1
+                elif text[j] == "\n" and c != "`":
+                    break
+                j += 1
+            i = j + 1
+        elif c == "/" and i + 1 < n and text[i + 1] == "/":
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            spans.append((i, j))
+            i = j
+        elif c == "/" and i + 1 < n and text[i + 1] == "*":
+            j = text.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            spans.append((i, j))
+            i = j
+        else:
+            i += 1
+    return spans
+
+
+def _in_spans(pos: int, spans: list[tuple[int, int]]) -> bool:
+    lo, hi = 0, len(spans)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        a, b = spans[mid]
+        if pos < a:
+            hi = mid
+        elif pos >= b:
+            lo = mid + 1
+        else:
+            return True
+    return False
+
+
+def _line_of(text: str, pos: int) -> int:
+    return text.count("\n", 0, pos) + 1
+
+
+def _evidence(text: str, start: int, end: int, width: int = 70) -> str:
+    a = max(0, start - width)
+    b = min(len(text), end + width)
+    snippet = text[a:b].replace("\n", " ").replace("\r", " ").strip()
+    snippet = re.sub(r"\s+", " ", snippet)
+    return (("…" if a > 0 else "") + snippet + ("…" if b < len(text) else ""))[:200]
+
+
+def _severity(rule: Rule, path: str, bundle: bool, install_time: bool) -> Severity:
+    sev = rule.severity
+    if install_time and rule.category in ESCALATE_AT_INSTALL:
+        return sev.bump()
+    if rule.weak and (bundle or is_test_or_example(path)):
+        return Severity.INFO
+    if is_test_or_example(path) and sev > Severity.INFO:
+        return Severity(sev - 1)
+    return sev
+
+
+def scan_text(path: str, text: str, install_time: bool, hidden: bool = False) -> list[Finding]:
+    findings: list[Finding] = []
+    bundle = not hidden and is_bundle(path, text)
+    is_js = hidden or path.lower().endswith((".js", ".cjs", ".mjs", ".jsx", ".ts", ".cts", ".mts"))
+    spans = comment_spans(text) if is_js else []
+    for rule in RULES:
+        hits = 0
+        in_comment_hit: re.Match | None = None
+        for m in rule.pattern.finditer(text):
+            if rule.id == "raw-ip-url" and PRIVATE_IP.match(m.group(1)):
+                continue
+            if spans and _in_spans(m.start(), spans):
+                in_comment_hit = in_comment_hit or m
+                continue  # comments never run; prefer a hit in real code
+            sev = _severity(rule, path, bundle, install_time)
+            message = rule.message
+            rule_id = rule.id
+            if hidden:
+                sev = sev.bump()
+                rule_id = f"hidden-{rule.id}"
+                message = f"{message} (inside a base64-encoded string)"
+            findings.append(Finding(
+                rule=rule_id, category=rule.category, severity=sev, message=message,
+                file=path, line=None if hidden else _line_of(text, m.start()),
+                evidence=_evidence(text, m.start(), m.end()), install_time=install_time,
+            ))
+            hits += 1
+            if hits >= MAX_HITS_PER_RULE_PER_FILE:
+                break
+        if not hits and in_comment_hit is not None and rule.severity >= Severity.MEDIUM:
+            m = in_comment_hit
+            findings.append(Finding(
+                rule=rule.id, category=rule.category, severity=Severity.INFO,
+                message=f"{rule.message} (only mentioned in a comment)", file=path,
+                line=_line_of(text, m.start()), evidence=_evidence(text, m.start(), m.end())))
+    if not hidden:
+        findings += _obfuscation(path, text, bundle, install_time)
+    return findings
+
+
+def _obfuscation(path: str, text: str, bundle: bool, install_time: bool) -> list[Finding]:
+    out: list[Finding] = []
+
+    def add(rule: str, sev: Severity, msg: str, m: re.Match | None):
+        if install_time:
+            sev = sev.bump()
+        out.append(Finding(
+            rule, Category.OBFUSCATION, sev, msg, file=path,
+            line=_line_of(text, m.start()) if m else None,
+            evidence=_evidence(text, m.start(), min(m.end(), m.start() + 60)) if m else None,
+            install_time=install_time,
+        ))
+
+    ids = OBFUSCATOR_IDS.findall(text)
+    if len(set(ids)) >= 20:
+        add("obfuscator-identifiers", Severity.MEDIUM,
+            f"code is machine-obfuscated ({len(set(ids))} '_0x…' names, typical of javascript-obfuscator)",
+            OBFUSCATOR_IDS.search(text))
+    m = HEX_ESCAPES.search(text)
+    if m and not bundle:
+        add("hex-encoded-string", Severity.MEDIUM, "long string hidden as \\x hex escapes", m)
+    m = CHARCODE_ARRAY.search(text)
+    if m:
+        add("charcode-string", Severity.MEDIUM, "text assembled from character codes to hide it", m)
+
+    # Decode long base64 strings and scan the hidden code.
+    for i, m in enumerate(BASE64_STRING.finditer(text)):
+        if i >= MAX_DECODED_BLOBS:
+            break
+        blob = m.group(1)
+        try:
+            raw = base64.b64decode(blob + "=" * (-len(blob) % 4), validate=True)
+        except (binascii.Error, ValueError):
+            continue
+        try:
+            decoded = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            continue  # images, fonts, wasm: not hidden source code
+        printable = sum(ch.isprintable() or ch in "\n\r\t" for ch in decoded) / max(1, len(decoded))
+        if printable < 0.95:
+            continue
+        inner = scan_text(path, decoded, install_time, hidden=True)
+        if inner:
+            add("base64-hidden-code", Severity.MEDIUM,
+                "base64 string decodes to code with suspicious behaviour", m)
+            out += inner
+    return out
+
+
+def analyze(ctx: ScanContext) -> list[Finding]:
+    findings: list[Finding] = []
+    for path, text in ctx.text_files():
+        findings += scan_text(path, text, install_time=path in ctx.install_files)
+    return findings

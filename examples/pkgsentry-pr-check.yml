@@ -1,0 +1,20 @@
+# Copy to .github/workflows/ in your own project.
+# Every pull request that changes package-lock.json gets its new dependencies scanned.
+name: Dependency malware check
+
+on:
+  pull_request:
+    paths: ["package-lock.json"]
+
+permissions:
+  contents: read
+  security-events: write   # to show findings in the Security tab
+
+jobs:
+  pkgsentry:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: krishna12572/pkgsentry@v0.1.0
+        with:
+          fail-on: block      # or "review" to be stricter

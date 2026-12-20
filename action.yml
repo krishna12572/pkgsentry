@@ -1,0 +1,70 @@
+name: pkgsentry
+description: Block malicious npm packages in pull requests before they are installed
+author: krishna12572
+branding:
+  icon: shield
+  color: red
+
+inputs:
+  lockfile:
+    description: Path to package-lock.json
+    default: package-lock.json
+  fail-on:
+    description: Fail the check on this verdict or worse (block, review, never)
+    default: block
+  only-changed:
+    description: In pull requests, scan only packages added or changed by the PR
+    default: "true"
+  upload-sarif:
+    description: Show findings in the GitHub Security tab (needs security-events write)
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+
+    - name: Install pkgsentry
+      shell: bash
+      run: python -m pip install --quiet "${{ github.action_path }}"
+
+    - name: Get the base branch lockfile
+      id: base
+      if: github.event_name == 'pull_request' && inputs.only-changed == 'true'
+      shell: bash
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        LOCKFILE: ${{ inputs.lockfile }}
+      run: |
+        git fetch --quiet --depth=1 origin "$BASE_SHA"
+        if git show "$BASE_SHA:$LOCKFILE" > "$RUNNER_TEMP/base-lock.json" 2>/dev/null; then
+          echo "args=--base $RUNNER_TEMP/base-lock.json" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Scan
+      id: scan
+      shell: bash
+      env:
+        LOCKFILE: ${{ inputs.lockfile }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        BASE_ARGS: ${{ steps.base.outputs.args }}
+      run: |
+        set +e
+        # shellcheck disable=SC2086
+        pkgsentry lockfile "$LOCKFILE" $BASE_ARGS --fail-on "$FAIL_ON" -f sarif -o pkgsentry.sarif
+        code=$?
+        pkgsentry lockfile "$LOCKFILE" $BASE_ARGS --fail-on never >> "$GITHUB_STEP_SUMMARY"
+        echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+
+    - name: Upload SARIF
+      if: inputs.upload-sarif == 'true' && always()
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: pkgsentry.sarif
+        category: pkgsentry
+
+    - name: Verdict
+      shell: bash
+      run: exit ${{ steps.scan.outputs.exit_code }}

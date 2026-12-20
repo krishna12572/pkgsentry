@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pkgsentry"
+version = "0.1.0"
+description = "Detect malicious npm packages before you install them"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = []  # deliberately none: a supply-chain scanner should not have a supply chain
+keywords = ["security", "supply-chain", "npm", "malware", "sast"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Topic :: Security",
+  "Environment :: Console",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+pkgsentry = "pkgsentry.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+pkgsentry = ["data/*.txt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["network: needs access to registry.npmjs.org"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
