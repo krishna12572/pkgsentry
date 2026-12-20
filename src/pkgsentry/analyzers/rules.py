@@ -88,6 +88,12 @@ RULES: tuple[Rule, ...] = (
          _r(r"""require\(\s*['"](?:node:)?dns(?:/promises)?['"]\s*\)|from\s+['"](?:node:)?dns(?:/promises)?['"]"""),
          "makes DNS requests (a common covert channel for stolen data)", weak=True,
          keywords=('dns',)),
+    Rule("dns-exfil", C.EXFIL, S.MEDIUM,
+         # hostname built from data: `${data}.x.com` or data + '.x.com'. Templates starting
+         # with "_" are SRV service discovery (`_mongodb._tcp.${host}`), not data.
+         _r(r"""\bdns(?:\.promises)?\.(?:lookup|resolve\w*)\s*\(\s*(?:`(?!_)[^`]{0,200}\$\{|[\w$.()\[\]]+\s*\+|['"][^'"\n]*['"]\s*\+)"""),
+         "packs data into the hostname of a DNS lookup (a covert way to send it out)",
+         keywords=("dns.",)),
     Rule("fetch-url", C.NETWORK, S.LOW,
          _r(r"""\b(?:fetch|axios(?:\.(?:get|post))?|got|request)\s*\(\s*['"`]https?://"""),
          "sends HTTP requests to a hard-coded URL", weak=True,

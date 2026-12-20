@@ -69,6 +69,11 @@ def correlate(findings: list[Finding]) -> list[Finding]:
     elif unit_has(CRED, NET) or (exfil_anywhere and creds_anywhere):
         add("chain-credential-exfiltration", Severity.HIGH,
             "the same code reads credentials and can send data over the network")
+    if any({"dns-exfil"} <= {f.rule.removeprefix("hidden-") for f in u}
+           and _has(u, C.RECON, C.CREDENTIALS) for u in units):
+        add("chain-dns-beacon", Severity.HIGH,
+            "sends machine, user or secret details out inside DNS lookups: the probe used in "
+            "dependency-confusion attacks")
     if unit_has(((C.PROPAGATION,), Severity.LOW), CRED_ANY, NET):
         add("chain-worm", Severity.CRITICAL,
             "the same code steals tokens, talks to the network and publishes packages or "

