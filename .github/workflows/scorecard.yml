@@ -1,0 +1,32 @@
+# OpenSSF Scorecard: checks this repository's own security practices
+# (pinned dependencies, token permissions, branch protection, ...) and
+# publishes the score behind the README badge.
+name: Scorecard
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * 1"  # weekly, Monday 03:17 UTC
+  branch_protection_rule:
+
+permissions: read-all
+
+jobs:
+  analysis:
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write  # upload results to the Security tab
+      id-token: write         # sign the published results
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          publish_results: true
+      - uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3.39.7
+        with:
+          sarif_file: results.sarif

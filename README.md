@@ -3,6 +3,7 @@
 **Catch malicious npm packages before `npm install` runs them.**
 
 ![CI](https://github.com/krishna12572/pkgsentry/actions/workflows/ci.yml/badge.svg)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/krishna12572/pkgsentry/badge)](https://scorecard.dev/viewer/?uri=github.com/krishna12572/pkgsentry)
 
 > **For defensive use.** pkgsentry is a detection tool for protecting your own projects and CI. It contains no malware: the "malicious" test packages are inert fragments with fake endpoints that are never executed. Test it only on systems you own.
 
