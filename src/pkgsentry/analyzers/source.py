@@ -117,12 +117,12 @@ def _severity(rule: Rule, path: str, bundle: bool, install_time: bool) -> Severi
 
 # 'chi' + 'ld_process'  and  ['ch', 'ild_', 'process'].join('')
 _LIT = r"""(['"])((?:[^'"\\\n]|\\.)*)\{n}"""
-CONCAT = re.compile(_LIT.format(n=1) + r"(\s*)\+(\s*)" + _LIT.format(n=5))
+# a whole chain 'a' + 'b' + 'c' in one match, so one pass joins it
+CONCAT = re.compile(_LIT.format(n=1) + r"(?:\s*\+\s*" + _LIT.format(n=3) + ")+")
 JOIN = re.compile(
     r"""\[\s*((?:(['"])(?:[^'"\\\n]|\\.)*\2\s*,\s*)+(['"])(?:[^'"\\\n]|\\.)*\3)\s*,?\s*\]"""
     r"""\s*\.\s*join\(\s*(?:''|"")\s*\)""")
 _JOIN_PART = re.compile(r"""(['"])((?:[^'"\\\n]|\\.)*)\1""")
-MAX_FOLD_ROUNDS = 20
 
 
 def fold_strings(text: str) -> str | None:
@@ -130,8 +130,9 @@ def fold_strings(text: str) -> str | None:
     between the pieces are put back after the joined string, so line numbers in
     findings still match the original file. Returns None when nothing was joined."""
     def concat(m: re.Match) -> str:
-        gap = m.group(3) + m.group(4)
-        return f"{m.group(1)}{m.group(2)}{m.group(6)}{m.group(1)}" + "\n" * gap.count("\n")
+        whole = m.group(0)
+        parts = "".join(p.group(2) for p in _JOIN_PART.finditer(whole))
+        return f"{m.group(1)}{parts}{m.group(1)}" + "\n" * whole.count("\n")
 
     def join(m: re.Match) -> str:
         whole = m.group(0)
@@ -139,11 +140,7 @@ def fold_strings(text: str) -> str | None:
         return f"'{parts}'" + "\n" * whole.count("\n")
 
     folded = JOIN.sub(join, text) if ".join(" in text else text
-    for _ in range(MAX_FOLD_ROUNDS):
-        joined = CONCAT.sub(concat, folded)
-        if joined == folded:
-            break
-        folded = joined
+    folded = CONCAT.sub(concat, folded)
     return None if folded == text else folded
 
 
@@ -222,8 +219,13 @@ def _deobfuscated(path: str, text: str, install_time: bool, existing: list[Findi
     final = folded if folded is not None else decoded
     if final is None:
         return []
+    # Only lines that decoding or folding changed can hold new findings. Line numbers
+    # are preserved, so the other lines are blanked rather than removed.
+    before, after = text.split("\n"), final.split("\n")
+    changed = "\n".join(a if i >= len(before) or a != before[i] else ""
+                        for i, a in enumerate(after))
     seen = {f.rule for f in existing}
-    hits = [f for f in scan_text(path, final, install_time, fold=False)
+    hits = [f for f in scan_text(path, changed, install_time, fold=False)
             if f.rule not in seen and f.severity > Severity.INFO]
     if not hits:
         return []
