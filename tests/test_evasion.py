@@ -142,3 +142,29 @@ def test_ordinary_dns_use_is_ok(scan):
                        "dns.lookup(url.hostname, cb);\n"
                        "dns.resolveSrv(`_mongodb._tcp.${host}`, cb);\n")})
     assert "dns-exfil" not in rules(r) and r.verdict == Verdict.OK
+
+
+# --- regex literals vs comments ------------------------------------------------------
+
+from pkgsentry.analyzers.source import comment_spans
+
+
+@pytest.mark.parametrize("code,comments", [
+    ("const re = /https?:\\/\\//; run();", []),        # '//' inside a regex
+    ("if (/\\/*/.test(s)) run();", []),               # '/*' inside a regex
+    ("a = b / c; // note", ["// note"]),               # division, then a comment
+    ("x = (a) / 2 / 3; // n", ["// n"]),
+    ("return /ab/.test(x) // n", ["// n"]),            # regex after a keyword
+    ("s = 'not // one'; /* one */ t = 1", ["/* one */"]),
+    ("u = `tpl // not ${x}` // n", ["// n"]),
+])
+def test_comment_detection(code, comments):
+    assert [code[a:b] for a, b in comment_spans(code)] == comments
+
+
+def test_regex_literal_cannot_hide_code(scan):
+    # Before the fix, everything after the regex was treated as a comment.
+    r = scan({"package.json": manifest(main="i.js"),
+              "i.js": "// INERT FIXTURE\nconst re = /https?:\\/\\//; const k = read('.ssh/id_rsa');\n"})
+    hit = next(f for f in r.findings if f.rule == "credential-path")
+    assert hit.severity == Severity.MEDIUM and "comment" not in hit.message

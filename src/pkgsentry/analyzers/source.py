@@ -36,22 +36,46 @@ WALLET_LIST_HIGH = 25
 BASE64_STRING = re.compile(r"""['"`]([A-Za-z0-9+/]{100,}={0,2})['"`]""")
 
 
-# One pass, in C: strings are matched (and skipped) so that '//' or '/*' inside
-# them is not taken for a comment. ' and " strings end at a newline, like JS.
+# Strings, comments and regex literals. Strings and regex literals are matched (and
+# skipped) so that '//' or '/*' inside them is not taken for a comment.
 _TOKENS = re.compile(
-    r"""'(?:\\.|[^'\\\n])*'?|"(?:\\.|[^"\\\n])*"?|`(?:\\.|[^`\\])*`?|(//[^\n]*|/\*.*?(?:\*/|\Z))""",
+    r"""'(?:\\.|[^'\\\n])*'?|"(?:\\.|[^"\\\n])*"?|`(?:\\.|[^`\\])*`?"""
+    r"""|(//[^\n]*|/\*.*?(?:\*/|\Z))"""
+    r"""|(/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+/[a-z]*)""",
     re.DOTALL,
 )
+# A "/" starts a regex literal after these characters or keywords; after an
+# identifier, number, ")" or "]" it is division. (The same rule JS parsers use.)
+_REGEX_AFTER_CHARS = set("(,=:[!&|?{};+-*%~^<>\n")
+_REGEX_AFTER_WORD = re.compile(
+    r"(?:^|[^\w$])(?:return|typeof|case|do|else|in|of|void|yield|await|delete|throw|new)$")
+
+
+def _regex_can_start(text: str, pos: int) -> bool:
+    j = pos - 1
+    while j >= 0 and text[j] in " \t\r":
+        j -= 1
+    if j < 0 or text[j] in _REGEX_AFTER_CHARS:
+        return True
+    return bool(_REGEX_AFTER_WORD.search(text, max(0, j - 10), j + 1))
 
 
 def comment_spans(text: str) -> list[tuple[int, int]]:
-    """Spans of // and /* */ comments in JavaScript, skipping over string literals.
+    """Spans of // and /* */ comments in JavaScript, skipping string and regex literals.
 
-    Not a full parser: a regex literal containing quotes can confuse it. That only
-    makes code look like a string (still scanned), never like a comment, except
-    for '//' inside a regex literal, a known limitation noted in the README.
-    """
-    return [m.span(1) for m in _TOKENS.finditer(text) if m.group(1) is not None]
+    Not a full parser, but it decides regex-versus-division the way JavaScript does,
+    so a regex such as /https?:\\/\\// cannot hide the code after it."""
+    spans: list[tuple[int, int]] = []
+    pos = 0
+    while (m := _TOKENS.search(text, pos)) is not None:
+        if m.group(1) is not None:
+            spans.append(m.span(1))
+            pos = m.end()
+        elif m.group(2) is not None and not _regex_can_start(text, m.start()):
+            pos = m.start() + 1  # division, not a regex: carry on after the "/"
+        else:
+            pos = m.end()  # a string or a regex literal: skip it whole
+    return spans
 
 
 def _in_spans(pos: int, spans: list[tuple[int, int]]) -> bool:

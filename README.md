@@ -144,7 +144,7 @@ Earlier versions of the rules flagged several well-known packages. Each was inve
 - **Release diffing needs a previous release.** A brand-new malicious package has nothing to compare with; the other checks still apply.
 - **Provenance only helps packages that use it.** chalk and debug, for example, have never published with provenance, so the provenance check would not have flagged their 2025 compromise; release diffing and the browser rules are what cover that pattern. pkgsentry reads the attestation npm stores but does not re-verify its Sigstore signature (`npm audit signatures` does).
 - **Time bombs and targeted payloads** that only act on specific dates, hosts or CI providers may show little static signal.
-- The JavaScript comment detector is not a full parser. A `//` inside a regex literal can hide the rest of that line from matching. An AST-based parser is on the roadmap.
+- Code is matched as text, not parsed. Strings, comments and regex literals are told apart the way JavaScript does it, but deeper tricks (computing strings in loops, reading them from files at runtime) are out of reach without real parsing and data-flow analysis, which is on the roadmap.
 - Typosquat detection uses a local list of popular names. The npm downloads API is used when reachable to down-rank widely used look-alikes.
 - npm only for now.
 
