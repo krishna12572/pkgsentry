@@ -90,3 +90,35 @@ def test_encoded_strings_without_suspicious_meaning_are_ok(scan):
     r = scan({"package.json": manifest(main="i.js"),
               "i.js": r"module.exports = '\u0048\u0065\u006c\u006c\u006f';" + "\n"})
     assert r.verdict == Verdict.OK and "encoded-string-evasion" not in rules(r)
+
+
+# --- computed require() ---------------------------------------------------------
+
+def test_plugin_loader_is_ok(scan):
+    r = scan({"package.json": manifest(main="i.js"),
+              "i.js": "module.exports = (dir, name) => require(path.join(dir, name));\n"})
+    assert "require-computed" in rules(r)
+    assert r.verdict == Verdict.OK
+
+
+def test_decoded_require_in_install_hook_is_blocked(scan):
+    r = scan({"package.json": manifest(scripts={"preinstall": "node i.js"}),
+              "i.js": "// INERT FIXTURE\nconst m = require(atob(n));\n"})
+    hit = next(f for f in r.findings if f.rule == "require-decoded")
+    assert hit.install_time and hit.severity == Severity.CRITICAL
+    assert r.verdict == Verdict.BLOCK
+
+
+def test_internal_loader_with_obfuscation_is_flagged(scan):
+    names = " ".join(f"var _0x{i:04x}={i};" for i in range(25))
+    r = scan({"package.json": manifest(main="i.js"),
+              "i.js": f"// INERT FIXTURE\n{names}\nconst m = module.constructor._load(_0x0001);\n"})
+    assert {"module-loader-internals", "chain-obfuscated-behaviour"} <= rules(r)
+    assert r.verdict != Verdict.OK
+
+
+def test_require_of_own_files_is_not_computed(scan):
+    # esbuild's install.js: require(path2.join(__dirname, "package.json"))
+    r = scan({"package.json": manifest(main="i.js"),
+              "i.js": 'var pkg = require(path2.join(__dirname, "package.json"));\n'})
+    assert "require-computed" not in rules(r)
