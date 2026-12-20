@@ -52,11 +52,11 @@ jobs:
   pkgsentry:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: krishna12572/pkgsentry@v0.2.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: krishna12572/pkgsentry@3748dc81a2303708fcba5f431870c9aede87df6e # v0.2.0
 ```
 
-Only packages the PR adds or changes are scanned. Findings appear in the **Security** tab (SARIF) and in the job summary, and the check fails on a `block` verdict.
+Pin actions to a full commit hash as above, not a tag: a tag can be moved to different code, a commit hash cannot. Only packages the PR adds or changes are scanned. Findings appear in the **Security** tab (SARIF) and in the job summary, and the check fails on a `block` verdict.
 
 ## How it works
 
