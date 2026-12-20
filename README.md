@@ -164,8 +164,9 @@ If pkgsentry flags a live package, report it to npm (`npm` → *Report malware* 
 
 ```bash
 pip install -e ".[dev]"
-pytest -q
+pytest -q --cov        # tests with a coverage report
 ruff check src tests scripts
+mypy                   # type checking
 ```
 
 ```

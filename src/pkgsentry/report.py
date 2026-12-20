@@ -88,7 +88,7 @@ def render_sarif(reports: list[Report], anchor_file: str | None = None,
                 rule["properties"]["security-severity"] = SECURITY_SEVERITY[f.severity]
             where = f" in {f.file}" + (f":{f.line}" if f.line else "") if f.file else ""
             uri = anchor_file or f"npm/{r.name}@{r.version}/{f.file or 'package.json'}"
-            location = {"physicalLocation": {"artifactLocation": {"uri": uri}}}
+            location: dict[str, dict] = {"physicalLocation": {"artifactLocation": {"uri": uri}}}
             if not anchor_file and f.line:
                 location["physicalLocation"]["region"] = {"startLine": f.line}
             results.append({

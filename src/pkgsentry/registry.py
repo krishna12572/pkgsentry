@@ -162,6 +162,8 @@ def provenance_repository(name: str, version: str, version_meta: dict) -> str | 
         if "slsa.dev/provenance" not in str(att.get("predicateType")):
             continue
         payload = ((att.get("bundle") or {}).get("dsseEnvelope") or {}).get("payload")
+        if not isinstance(payload, str):
+            continue
         try:
             statement = json.loads(base64.b64decode(payload))
         except (TypeError, ValueError, json.JSONDecodeError):

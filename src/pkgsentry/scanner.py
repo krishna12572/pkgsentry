@@ -16,8 +16,10 @@ PACKAGE_ANALYZERS = (typosquat.analyze, metadata.analyze)
 
 
 def _scripts_differ(tar_manifest: dict, version_meta: dict) -> bool:
-    tar = tar_manifest.get("scripts") if isinstance(tar_manifest.get("scripts"), dict) else {}
-    reg = version_meta.get("scripts") if isinstance(version_meta.get("scripts"), dict) else {}
+    tar_scripts = tar_manifest.get("scripts")
+    reg_scripts = version_meta.get("scripts")
+    tar: dict = tar_scripts if isinstance(tar_scripts, dict) else {}
+    reg: dict = reg_scripts if isinstance(reg_scripts, dict) else {}
     for hook in ("preinstall", "install", "postinstall"):
         t, r = tar.get(hook), reg.get(hook)
         if t == r:
@@ -86,13 +88,14 @@ def analyze_files(pkg: PackageFiles, *, name: str | None = None, version: str | 
     if previous is not None:
         # Unchanged files give identical findings, so only the previous release's
         # changed or removed files need scanning; the rest are taken from this scan.
-        changed = {p: d for p, d in previous.files.items() if pkg.files.get(p) != d}
-        changed.setdefault("package.json", previous.files.get("package.json", b"{}"))
+        prev_changed = {p: d for p, d in previous.files.items() if pkg.files.get(p) != d}
+        prev_changed.setdefault("package.json", previous.files.get("package.json", b"{}"))
         prev_man, _, _ = _manifests(previous, previous_meta)
         prev_ctx = ScanContext(name=name, version=previous_version or "previous", manifest=prev_man,
-                               files=changed, version_meta=previous_meta)
+                               files=prev_changed, version_meta=previous_meta)
         prev_ctx.install_files = install_reachable(prev_man, previous.files)
-        unchanged = [f for f in code if f.file and f.file in previous.files and f.file not in changed]
+        unchanged = [f for f in code
+                     if f.file and f.file in previous.files and f.file not in prev_changed]
         mature = packument is None or len(packument.get("versions") or {}) >= 5
         code = diff.mark_new(code, _code_findings(prev_ctx) + unchanged, mature=mature)
         added, changed, removed = diff.changed_files(pkg.files, previous.files)

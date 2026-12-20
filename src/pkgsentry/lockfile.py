@@ -52,7 +52,7 @@ def parse(path: str) -> list[LockedPackage]:
                 found.setdefault((name, version), LockedPackage(
                     name, version, meta.get("resolved"), meta.get("integrity"), bool(meta.get("dev"))))
     else:  # lockfileVersion 1: nested "dependencies"
-        def walk(deps: dict):
+        def walk(deps: dict | None) -> None:
             for name, meta in (deps or {}).items():
                 if not isinstance(meta, dict):
                     continue

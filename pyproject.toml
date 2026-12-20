@@ -18,7 +18,7 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.6"]
+dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.6", "mypy>=1.10"]
 
 [project.scripts]
 pkgsentry = "pkgsentry.cli:main"
@@ -36,3 +36,19 @@ markers = ["network: needs access to registry.npmjs.org"]
 [tool.ruff]
 line-length = 110
 target-version = "py310"
+
+[tool.mypy]
+python_version = "3.10"
+files = ["src/pkgsentry"]
+strict_optional = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+check_untyped_defs = true
+
+[tool.coverage.run]
+source = ["pkgsentry"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true

@@ -65,7 +65,7 @@ class Finding:
     snippet: str | None = None  # exact matched text: identifies the finding across releases
 
     def to_dict(self) -> dict:
-        d = {
+        d: dict[str, object] = {
             "rule": self.rule,
             "category": self.category,
             "severity": str(self.severity),
