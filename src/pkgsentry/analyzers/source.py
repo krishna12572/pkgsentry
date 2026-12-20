@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import binascii
 import re
+from dataclasses import replace
 
 from ..context import ScanContext, is_bundle, is_test_or_example
 from ..models import Category, Finding, Severity
@@ -90,7 +91,64 @@ def _severity(rule: Rule, path: str, bundle: bool, install_time: bool) -> Severi
     return sev
 
 
-def scan_text(path: str, text: str, install_time: bool, hidden: bool = False) -> list[Finding]:
+# 'chi' + 'ld_process'  and  ['ch', 'ild_', 'process'].join('')
+_LIT = r"""(['"])((?:[^'"\\\n]|\\.)*)\{n}"""
+CONCAT = re.compile(_LIT.format(n=1) + r"(\s*)\+(\s*)" + _LIT.format(n=5))
+JOIN = re.compile(
+    r"""\[\s*((?:(['"])(?:[^'"\\\n]|\\.)*\2\s*,\s*)+(['"])(?:[^'"\\\n]|\\.)*\3)\s*,?\s*\]"""
+    r"""\s*\.\s*join\(\s*(?:''|"")\s*\)""")
+_JOIN_PART = re.compile(r"""(['"])((?:[^'"\\\n]|\\.)*)\1""")
+MAX_FOLD_ROUNDS = 20
+
+
+def fold_strings(text: str) -> str | None:
+    """Join string literals split to dodge simple searches. Newlines removed from
+    between the pieces are put back after the joined string, so line numbers in
+    findings still match the original file. Returns None when nothing was joined."""
+    def concat(m: re.Match) -> str:
+        gap = m.group(3) + m.group(4)
+        return f"{m.group(1)}{m.group(2)}{m.group(6)}{m.group(1)}" + "\n" * gap.count("\n")
+
+    def join(m: re.Match) -> str:
+        whole = m.group(0)
+        parts = "".join(p.group(2) for p in _JOIN_PART.finditer(m.group(1)))
+        return f"'{parts}'" + "\n" * whole.count("\n")
+
+    folded = JOIN.sub(join, text) if ".join(" in text else text
+    for _ in range(MAX_FOLD_ROUNDS):
+        joined = CONCAT.sub(concat, folded)
+        if joined == folded:
+            break
+        folded = joined
+    return None if folded == text else folded
+
+
+def _split_strings(path: str, text: str, install_time: bool, existing: list[Finding]) -> list[Finding]:
+    """Behaviour that only shows up once split strings are joined. Splitting a
+    suspicious string is itself a sign of intent, so those findings are raised one level."""
+    folded = fold_strings(text)
+    if folded is None:
+        return []
+    seen = {f.rule for f in existing}
+    hits = [f for f in scan_text(path, folded, install_time, fold=False)
+            if f.rule not in seen and f.severity > Severity.INFO]
+    if not hits:
+        return []
+    out = [replace(f, severity=f.severity.bump(),
+                   message=f"{f.message} (hidden by splitting the string into pieces)") for f in hits]
+    first = min(hits, key=lambda f: f.line or 0)
+    out.append(Finding(
+        "split-string-evasion", Category.OBFUSCATION, Severity.MEDIUM,
+        "splits a suspicious string into pieces so that simple searches miss it",
+        file=path, line=first.line, evidence=first.evidence, install_time=install_time,
+        snippet=first.snippet))
+    return out
+
+
+def scan_text(path: str, text: str, install_time: bool, hidden: str | None = None,
+              fold: bool = True) -> list[Finding]:
+    """`hidden` names the encoding when scanning decoded text (e.g. "base64").
+    `fold` also scans the text with split strings joined (off when already folded)."""
     findings: list[Finding] = []
     bundle = not hidden and is_bundle(path, text)
     is_js = hidden or path.lower().endswith((".js", ".cjs", ".mjs", ".jsx", ".ts", ".cts", ".mts"))
@@ -119,7 +177,7 @@ def scan_text(path: str, text: str, install_time: bool, hidden: bool = False) ->
             if hidden:
                 sev = sev.bump()
                 rule_id = f"hidden-{rule.id}"
-                message = f"{message} (inside a base64-encoded string)"
+                message = f"{message} (inside a {hidden}-encoded string)"
             findings.append(Finding(
                 rule=rule_id, category=rule.category, severity=sev, message=message,
                 file=path, line=None if hidden else _line_of(text, m.start()),
@@ -137,8 +195,9 @@ def scan_text(path: str, text: str, install_time: bool, hidden: bool = False) ->
                 line=_line_of(text, m.start()), evidence=_evidence(text, m.start(), m.end()),
                 snippet=m.group(0)[:200]))
     findings += _wallet_addresses(path, text, install_time)
-    if not hidden:
+    if not hidden and fold:
         findings += _obfuscation(path, text, bundle, install_time)
+        findings += _split_strings(path, text, install_time, findings)
     return findings
 
 
@@ -203,7 +262,7 @@ def _obfuscation(path: str, text: str, bundle: bool, install_time: bool) -> list
         printable = sum(ch.isprintable() or ch in "\n\r\t" for ch in decoded) / max(1, len(decoded))
         if printable < 0.95:
             continue
-        inner = scan_text(path, decoded, install_time, hidden=True)
+        inner = scan_text(path, decoded, install_time, hidden="base64")
         if inner:
             add("base64-hidden-code", Severity.MEDIUM,
                 "base64 string decodes to code with suspicious behaviour", m)

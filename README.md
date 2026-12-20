@@ -99,7 +99,7 @@ Pin actions to a full commit hash as above, not a tag: a tag can be moved to dif
 | **Credential theft** | SSH keys, `.npmrc`, AWS/Docker/Kube configs, shell history, `/etc/passwd`, bulk `process.env` dumps, browser password and cookie stores, Discord tokens, crypto wallets, cloud metadata endpoints |
 | **Browser hijacking** | Overriding `fetch`/`XMLHttpRequest`, hooking `window.ethereum` and other wallets, long lists of wallet addresses (address-swapping malware) |
 | **Exfiltration** | Discord/Telegram webhooks, OAST and request-bin services, ngrok-style tunnels, hard-coded IP addresses, DNS channels |
-| **Obfuscation** | `javascript-obfuscator` output, long hex/char-code strings, and **base64 payloads, which are decoded and scanned as code** |
+| **Obfuscation** | `javascript-obfuscator` output, long hex/char-code strings, **base64 payloads, which are decoded and scanned as code**, and strings split into pieces (`'child_' + 'process'`, `[...].join('')`), which are joined back before matching |
 | **Persistence and spreading** | Shell profile and startup edits, systemd/LaunchAgents, `npm publish` and workflow edits (worm behaviour), cryptominers |
 | **Release diffing** | Risky behaviour that is *new* since the previous release is marked and, in established packages, raised one severity level |
 | **Provenance** | A package that was published from CI with npm provenance or trusted publishing and suddenly isn't (the shape of a stolen-token release); a provenance attestation naming a different source repository than the package claims |
