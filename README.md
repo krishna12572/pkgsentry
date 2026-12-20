@@ -194,6 +194,8 @@ src/pkgsentry/
 └── report.py         text, JSON, SARIF 2.1.0
 ```
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to write a rule and an inert test fixture.
+
 ## License
 
 MIT
