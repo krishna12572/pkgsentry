@@ -11,13 +11,16 @@ import io
 import os
 import posixpath
 import tarfile
+import zlib
 from dataclasses import dataclass, field
+from typing import Literal
 
 from .models import Category, Finding, Severity
 
 MAX_FILES = 20_000
 MAX_TOTAL_BYTES = 300 * 1024 * 1024  # uncompressed
 MAX_FILE_BYTES = 10 * 1024 * 1024  # larger files are listed but not read
+GZIP_CHUNK = 64 * 1024
 
 
 @dataclass
@@ -47,11 +50,55 @@ def _archive_finding(rule: str, sev: Severity, msg: str, name: str) -> Finding:
     return Finding(rule, Category.ARCHIVE, sev, msg, file=name)
 
 
+def _gunzip(data: bytes, limit: int) -> tuple[bytes, list[Finding]]:
+    """Decompress the whole gzip stream ourselves, so the size cap applies before
+    anything is parsed and the CRC trailer is always checked. (tarfile stops reading
+    once it has every file, so a cut-off or altered trailer would go unnoticed.)"""
+    d = zlib.decompressobj(wbits=31)  # 31 = gzip header and trailer
+    out = bytearray()
+    findings: list[Finding] = []
+    # Feed the input in chunks, with the 8-byte trailer (CRC and size) on its own,
+    # so that if the checksum fails, everything decompressed before it is kept.
+    body = max(0, len(data) - 8)
+    pieces = [data[i:min(i + GZIP_CHUNK, body)] for i in range(0, body, GZIP_CHUNK)] + [data[body:]]
+    try:
+        for buf in pieces:
+            if d.eof:
+                break
+            while buf and not d.eof:
+                out += d.decompress(buf, limit + 1 - len(out))
+                if len(out) > limit:
+                    findings.append(_archive_finding(
+                        "archive-too-large", Severity.MEDIUM,
+                        "archive expands to more than 300 MB (possible decompression bomb); "
+                        "scan stopped", ""))
+                    return bytes(out[:limit]), findings
+                buf = d.unconsumed_tail
+        if not d.eof:
+            findings.append(_archive_finding(
+                "archive-corrupt", Severity.MEDIUM,
+                "gzip stream is truncated: the end of the archive and its checksum are missing", ""))
+        elif d.unused_data:
+            findings.append(_archive_finding(
+                "archive-trailing-data", Severity.LOW,
+                f"{len(d.unused_data)} bytes of extra data after the end of the archive "
+                "(npm ignores them, so they are not scanned)", ""))
+    except zlib.error as e:
+        findings.append(_archive_finding(
+            "archive-corrupt", Severity.MEDIUM, f"gzip data is corrupt or fails its checksum: {e}", ""))
+    return bytes(out), findings
+
+
 def read_tarball(data: bytes) -> PackageFiles:
     out = PackageFiles()
     total = 0
+    mode: Literal["r:*", "r:"] = "r:*"
+    if data[:2] == b"\x1f\x8b":
+        data, gz_findings = _gunzip(data, MAX_TOTAL_BYTES)
+        out.findings += gz_findings
+        mode = "r:"
     try:
-        tf = tarfile.open(fileobj=io.BytesIO(data), mode="r:*")  # noqa: SIM115 (closed below)
+        tf = tarfile.open(fileobj=io.BytesIO(data), mode=mode)  # noqa: SIM115 (closed below)
     except tarfile.TarError as e:
         raise ExtractError(f"not a valid tarball: {e}") from None
     with tf:
@@ -96,8 +143,9 @@ def read_tarball(data: bytes) -> PackageFiles:
                 if fh is not None:
                     out.files[clean] = fh.read(MAX_FILE_BYTES)
         except (tarfile.TarError, EOFError, OSError) as e:
-            out.findings.append(_archive_finding(
-                "archive-corrupt", Severity.MEDIUM, f"archive is truncated or corrupt: {e}", ""))
+            if not any(f.rule == "archive-corrupt" for f in out.findings):  # gzip may have said it
+                out.findings.append(_archive_finding(
+                    "archive-corrupt", Severity.MEDIUM, f"archive is truncated or corrupt: {e}", ""))
     return out
 
 
