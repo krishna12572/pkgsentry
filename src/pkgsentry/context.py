@@ -19,6 +19,7 @@ class ScanContext:
     packument: dict | None = None  # full registry document (all versions)
     install_files: set[str] = field(default_factory=set)  # run by install hooks
     weekly_downloads: int | None = None
+    provenance_repo: str | None = None  # source repo named in the npm provenance attestation
 
     def text_files(self):
         """Yield (path, text) for files worth reading as code."""

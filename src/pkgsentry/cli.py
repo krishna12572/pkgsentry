@@ -40,8 +40,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help="scan a local .tgz (as made by `npm pack`)")
     s.add_argument("--dir", action="append", default=[], metavar="PATH",
                    help="scan an unpacked package folder, e.g. node_modules/foo")
+    s.add_argument("--against", metavar="OLD_TARBALL",
+                   help="with one --tarball: compare with this older release of the same package")
     s.add_argument("--no-downloads", action="store_true",
                    help="skip the npm download-count lookup")
+    s.add_argument("--no-diff", action="store_true",
+                   help="don't download the previous release to compare with")
     _common(s)
 
     lk = sub.add_parser("lockfile", help="scan every package in a package-lock.json")
@@ -51,6 +55,8 @@ def build_parser() -> argparse.ArgumentParser:
                          "(use in pull requests)")
     lk.add_argument("--prod-only", action="store_true", help="skip devDependencies")
     lk.add_argument("-j", "--jobs", type=int, default=8, help="parallel downloads (default 8)")
+    lk.add_argument("--no-diff", action="store_true",
+                    help="don't download each package's previous release to compare with")
     _common(lk)
     return ap
 
@@ -75,13 +81,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "scan":
         if not (args.packages or args.tarball or args.dir):
             ap.error("give at least one package name, --tarball or --dir")
-        reports = [scan_registry(p, with_downloads=not args.no_downloads) for p in args.packages]
-        reports += [scan_tarball(t) for t in args.tarball]
+        if args.against and len(args.tarball) != 1:
+            ap.error("--against needs exactly one --tarball")
+        reports = [scan_registry(p, with_downloads=not args.no_downloads, with_diff=not args.no_diff)
+                   for p in args.packages]
+        reports += [scan_tarball(t, against=args.against) for t in args.tarball]
         reports += [scan_directory(d) for d in args.dir]
     else:
         try:
-            reports = scan_lockfile(args.lockfile, base=args.base,
-                                    include_dev=not args.prod_only, jobs=args.jobs)
+            reports = scan_lockfile(args.lockfile, base=args.base, include_dev=not args.prod_only,
+                                    jobs=args.jobs, with_diff=not args.no_diff)
         except (OSError, ValueError) as e:
             print(f"pkgsentry: cannot read lockfile: {e}", file=sys.stderr)
             return 2

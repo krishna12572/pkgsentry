@@ -27,7 +27,20 @@ ESCALATE_AT_INSTALL = {
 OBFUSCATOR_IDS = re.compile(r"\b_0x[0-9a-fA-F]{4,6}\b")
 HEX_ESCAPES = re.compile(r"(?:\\x[0-9a-fA-F]{2}){40,}")
 CHARCODE_ARRAY = re.compile(r"String\.fromCharCode\(\s*(?:\d{2,3}\s*,\s*){20,}")
+ETH_ADDRESS = re.compile(r"\b0x[a-fA-F0-9]{40}\b")
+BTC_BECH32 = re.compile(r"\bbc1[ac-hj-np-z02-9]{39,59}\b")
+TRON_ADDRESS = re.compile(r"\bT[1-9A-HJ-NP-Za-km-z]{33}\b")
+WALLET_LIST_MIN = 10
+WALLET_LIST_HIGH = 25
 BASE64_STRING = re.compile(r"""['"`]([A-Za-z0-9+/]{100,}={0,2})['"`]""")
+
+
+# One pass, in C: strings are matched (and skipped) so that '//' or '/*' inside
+# them is not taken for a comment. ' and " strings end at a newline, like JS.
+_TOKENS = re.compile(
+    r"""'(?:\\.|[^'\\\n])*'?|"(?:\\.|[^"\\\n])*"?|`(?:\\.|[^`\\])*`?|(//[^\n]*|/\*.*?(?:\*/|\Z))""",
+    re.DOTALL,
+)
 
 
 def comment_spans(text: str) -> list[tuple[int, int]]:
@@ -37,32 +50,7 @@ def comment_spans(text: str) -> list[tuple[int, int]]:
     makes code look like a string (still scanned), never like a comment, except
     for '//' inside a regex literal, a known limitation noted in the README.
     """
-    spans: list[tuple[int, int]] = []
-    i, n = 0, len(text)
-    while i < n:
-        c = text[i]
-        if c in "'\"`":
-            j = i + 1
-            while j < n and text[j] != c:
-                if text[j] == "\\":
-                    j += 1
-                elif text[j] == "\n" and c != "`":
-                    break
-                j += 1
-            i = j + 1
-        elif c == "/" and i + 1 < n and text[i + 1] == "/":
-            j = text.find("\n", i)
-            j = n if j < 0 else j
-            spans.append((i, j))
-            i = j
-        elif c == "/" and i + 1 < n and text[i + 1] == "*":
-            j = text.find("*/", i + 2)
-            j = n if j < 0 else j + 2
-            spans.append((i, j))
-            i = j
-        else:
-            i += 1
-    return spans
+    return [m.span(1) for m in _TOKENS.finditer(text) if m.group(1) is not None]
 
 
 def _in_spans(pos: int, spans: list[tuple[int, int]]) -> bool:
@@ -107,7 +95,16 @@ def scan_text(path: str, text: str, install_time: bool, hidden: bool = False) ->
     bundle = not hidden and is_bundle(path, text)
     is_js = hidden or path.lower().endswith((".js", ".cjs", ".mjs", ".jsx", ".ts", ".cts", ".mts"))
     spans = comment_spans(text) if is_js else []
+    lower: str | None = None
     for rule in RULES:
+        if rule.keywords:
+            if rule.ignorecase:
+                lower = lower if lower is not None else text.lower()
+                haystack = lower
+            else:
+                haystack = text
+            if not any(k in haystack for k in rule.keywords):
+                continue
         hits = 0
         in_comment_hit: re.Match | None = None
         for m in rule.pattern.finditer(text):
@@ -127,6 +124,7 @@ def scan_text(path: str, text: str, install_time: bool, hidden: bool = False) ->
                 rule=rule_id, category=rule.category, severity=sev, message=message,
                 file=path, line=None if hidden else _line_of(text, m.start()),
                 evidence=_evidence(text, m.start(), m.end()), install_time=install_time,
+                snippet=m.group(0)[:200],
             ))
             hits += 1
             if hits >= MAX_HITS_PER_RULE_PER_FILE:
@@ -136,16 +134,36 @@ def scan_text(path: str, text: str, install_time: bool, hidden: bool = False) ->
             findings.append(Finding(
                 rule=rule.id, category=rule.category, severity=Severity.INFO,
                 message=f"{rule.message} (only mentioned in a comment)", file=path,
-                line=_line_of(text, m.start()), evidence=_evidence(text, m.start(), m.end())))
+                line=_line_of(text, m.start()), evidence=_evidence(text, m.start(), m.end()),
+                snippet=m.group(0)[:200]))
+    findings += _wallet_addresses(path, text, install_time)
     if not hidden:
         findings += _obfuscation(path, text, bundle, install_time)
     return findings
 
 
+def _wallet_addresses(path: str, text: str, install_time: bool) -> list[Finding]:
+    """Address-swapping malware ships long lists of the attacker's wallets, one per
+    look-alike prefix, and replaces the victim's address with the closest match."""
+    found = set(ETH_ADDRESS.findall(text)) | set(BTC_BECH32.findall(text)) | set(TRON_ADDRESS.findall(text))
+    if len(found) < WALLET_LIST_MIN:
+        return []
+    sev = Severity.HIGH if len(found) >= WALLET_LIST_HIGH else Severity.MEDIUM
+    first = min((m.start() for rx in (ETH_ADDRESS, BTC_BECH32, TRON_ADDRESS)
+                 if (m := rx.search(text))), default=0)
+    return [Finding(
+        "wallet-address-list", Category.HIJACK, sev,
+        f"contains {len(found)} cryptocurrency wallet addresses "
+        "(address-swapping malware carries long lists of them)",
+        file=path, line=_line_of(text, first), evidence=_evidence(text, first, first + 42),
+        install_time=install_time, snippet=f"wallets:{len(found) // 10}",
+    )]
+
+
 def _obfuscation(path: str, text: str, bundle: bool, install_time: bool) -> list[Finding]:
     out: list[Finding] = []
 
-    def add(rule: str, sev: Severity, msg: str, m: re.Match | None):
+    def add(rule: str, sev: Severity, msg: str, m: re.Match | None, snippet: bool = True):
         if install_time:
             sev = sev.bump()
         out.append(Finding(
@@ -153,13 +171,15 @@ def _obfuscation(path: str, text: str, bundle: bool, install_time: bool) -> list
             line=_line_of(text, m.start()) if m else None,
             evidence=_evidence(text, m.start(), min(m.end(), m.start() + 60)) if m else None,
             install_time=install_time,
+            # obfuscator output changes on every build, so it is matched by file instead
+            snippet=m.group(0)[:200] if (m and snippet) else None,
         ))
 
     ids = OBFUSCATOR_IDS.findall(text)
     if len(set(ids)) >= 20:
         add("obfuscator-identifiers", Severity.MEDIUM,
             f"code is machine-obfuscated ({len(set(ids))} '_0x…' names, typical of javascript-obfuscator)",
-            OBFUSCATOR_IDS.search(text))
+            OBFUSCATOR_IDS.search(text), snippet=False)
     m = HEX_ESCAPES.search(text)
     if m and not bundle:
         add("hex-encoded-string", Severity.MEDIUM, "long string hidden as \\x hex escapes", m)

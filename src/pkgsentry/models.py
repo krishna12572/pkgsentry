@@ -46,6 +46,8 @@ class Category:
     BINARY = "binary"
     ARCHIVE = "archive"
     MINER = "cryptominer"
+    HIJACK = "browser-hijack"
+    PROVENANCE = "provenance"
     CORRELATION = "correlation"
 
 
@@ -59,6 +61,8 @@ class Finding:
     line: int | None = None
     evidence: str | None = None
     install_time: bool = False  # code reachable from an npm install hook
+    new_in_release: bool = False  # not present in the previous release
+    snippet: str | None = None  # exact matched text: identifies the finding across releases
 
     def to_dict(self) -> dict:
         d = {
@@ -75,6 +79,8 @@ class Finding:
             d["evidence"] = self.evidence
         if self.install_time:
             d["install_time"] = True
+        if self.new_in_release:
+            d["new_in_release"] = True
         return d
 
 

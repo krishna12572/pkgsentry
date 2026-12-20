@@ -86,7 +86,7 @@ def lockfile_findings(pkg: LockedPackage) -> list[Finding]:
 
 
 def scan_lockfile(path: str, *, base: str | None = None, include_dev: bool = True,
-                  jobs: int = 8, with_downloads: bool = False) -> list[Report]:
+                  jobs: int = 8, with_downloads: bool = False, with_diff: bool = True) -> list[Report]:
     pkgs = parse(path)
     if base:
         before = {(p.name, p.version) for p in parse(base)}
@@ -95,7 +95,7 @@ def scan_lockfile(path: str, *, base: str | None = None, include_dev: bool = Tru
         pkgs = [p for p in pkgs if not p.dev]
 
     def one(p: LockedPackage) -> Report:
-        return scan_registry(p.spec, with_downloads=with_downloads,
+        return scan_registry(p.spec, with_downloads=with_downloads, with_diff=with_diff,
                              expected_integrity=p.integrity, extra_findings=lockfile_findings(p))
 
     with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:

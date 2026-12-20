@@ -73,10 +73,25 @@ def correlate(findings: list[Finding]) -> list[Finding]:
         add("chain-worm", Severity.CRITICAL,
             "the same code steals tokens, talks to the network and publishes packages or "
             "edits CI workflows: self-spreading worm behaviour")
-    if unit_has(((C.OBFUSCATION,), Severity.MEDIUM), ((C.EXEC, C.NETWORK, C.EXFIL, C.CREDENTIALS),
-                                                      Severity.LOW)):
+    if unit_has(((C.OBFUSCATION,), Severity.MEDIUM), ((C.EXEC, C.NETWORK, C.EXFIL, C.CREDENTIALS,
+                                                       C.HIJACK), Severity.LOW)):
         add("chain-obfuscated-behaviour", Severity.HIGH,
-            "obfuscated code that also runs commands, uses the network or reads secrets")
+            "obfuscated code that also runs commands, uses the network, reads secrets or hooks the browser")
+    def base(rule: str) -> str:
+        return rule.removeprefix("hidden-")
+
+    if any({"wallet-address-list"} <= {base(f.rule) for f in u}
+           and {base(f.rule) for f in u} & {"fetch-override", "wallet-hook"} for u in units):
+        add("chain-wallet-drainer", Severity.CRITICAL,
+            "hooks browser traffic or wallets and carries a list of wallet addresses: the pattern of "
+            "crypto address-swapping malware")
+    new_risky = any(f.new_in_release and f.severity >= Severity.HIGH and f.category in (
+        C.CREDENTIALS, C.EXFIL, C.OBFUSCATION, C.HIJACK, C.PERSISTENCE, C.PROPAGATION, C.MINER)
+        for f in findings)
+    if new_risky and rules & {"provenance-dropped", "new-publisher", "provenance-repo-mismatch"}:
+        add("chain-hijacked-release", Severity.CRITICAL,
+            "risky code appeared in this release, and it was not published the usual way: "
+            "looks like a hijacked maintainer account")
     if "install-hook-added" in rules and "new-publisher" in rules:
         add("chain-account-takeover", Severity.CRITICAL,
             "new install hook published by a first-time account: looks like a hijacked release")

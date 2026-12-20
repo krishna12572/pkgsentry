@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 
 from ..context import ScanContext
 from ..models import Category, Finding, Severity
+from ..registry import normalize_repo
 from .reachability import hook_commands
 from .rules import BENIGN_HOOKS
 
@@ -30,6 +31,47 @@ def _publisher(meta: dict | None) -> str | None:
     if isinstance(user, dict):
         return user.get("name")
     return None
+
+
+def _has_provenance(meta: dict | None) -> bool:
+    return bool(((meta or {}).get("dist") or {}).get("attestations"))
+
+
+def _trusted_publisher(meta: dict | None) -> bool:
+    user = (meta or {}).get("_npmUser")
+    return isinstance(user, dict) and bool(user.get("trustedPublisher"))
+
+
+def provenance_findings(ctx: ScanContext, prev_meta: dict | None) -> list[Finding]:
+    """A package built and signed by CI that is suddenly published by hand is the
+    shape of a stolen-token release. A build from a different repository than the
+    one the package names is the shape of a fork or impostor build."""
+    out: list[Finding] = []
+    cur = ctx.version_meta
+    if prev_meta is not None:
+        lost = []
+        if _has_provenance(prev_meta) and not _has_provenance(cur):
+            lost.append("npm provenance")
+        if _trusted_publisher(prev_meta) and not _trusted_publisher(cur):
+            lost.append("trusted publishing")
+        if lost:
+            out.append(Finding(
+                "provenance-dropped", Category.PROVENANCE, Severity.HIGH,
+                f"the previous release was published from CI with {' and '.join(lost)}; this one "
+                "was not, which is what a release published with a stolen token looks like",
+                evidence=f"publisher: {_publisher(cur) or 'unknown'}"))
+    if ctx.provenance_repo:
+        claimed = normalize_repo(ctx.manifest.get("repository") or (ctx.packument or {}).get("repository"))
+        if claimed and claimed != ctx.provenance_repo:
+            out.append(Finding(
+                "provenance-repo-mismatch", Category.PROVENANCE, Severity.HIGH,
+                f"built from {ctx.provenance_repo}, but the package says its source is {claimed}",
+                evidence=f"{ctx.provenance_repo} != {claimed}"))
+        else:
+            out.append(Finding(
+                "provenance-ok", Category.PROVENANCE, Severity.INFO,
+                f"built by CI from {ctx.provenance_repo} (npm provenance attestation)"))
+    return out
 
 
 def _risky_hooks(meta: dict | None) -> set[str]:
@@ -86,6 +128,7 @@ def analyze(ctx: ScanContext, now: datetime | None = None) -> list[Finding]:
                            "no source repository is linked, so the code can't be compared with its source"))
 
     prev = previous_version(p, ctx.version)
+    out += provenance_findings(ctx, versions.get(prev) if prev else None)
     if prev and len(versions) >= 4:
         added = _risky_hooks(ctx.version_meta or ctx.manifest) - _risky_hooks(versions.get(prev))
         if added:

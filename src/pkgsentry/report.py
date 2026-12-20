@@ -37,7 +37,8 @@ def render_text(reports: list[Report], min_severity: Severity = Severity.LOW,
                      f"{len(shown)} shown)")
         for f in shown:
             sev = c(COLORS[f.severity], f"{str(f.severity).upper():8}")
-            tag = " [install-time]" if f.install_time else ""
+            tag = (" [install-time]" if f.install_time else "") + (
+                " [new in this release]" if f.new_in_release else "")
             lines.append(f"  {sev} {f.message}{tag}  ({f.rule})")
             where = f.file or ""
             if f.line:
@@ -98,7 +99,8 @@ def render_sarif(reports: list[Report], anchor_file: str | None = None,
                 "locations": [location],
                 "partialFingerprints": {"pkgsentry/v1": f"{r.spec}|{f.rule}|{f.file}|{f.line}"},
                 "properties": {"package": r.name, "version": r.version, "risk_score": r.score,
-                               "verdict": r.verdict, "install_time": f.install_time},
+                               "verdict": r.verdict, "install_time": f.install_time,
+                               "new_in_release": f.new_in_release},
             })
     doc = {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",

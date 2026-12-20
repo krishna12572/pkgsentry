@@ -123,6 +123,57 @@ def download_tarball(version_meta: dict) -> bytes:
     return data
 
 
+def normalize_repo(value) -> str | None:
+    """'git+https://github.com/Foo/bar.git', 'github:foo/bar', {'url': ...} -> 'github.com/foo/bar'."""
+    if isinstance(value, dict):
+        value = value.get("url")
+    if not isinstance(value, str) or not value.strip():
+        return None
+    v = value.strip().lower()
+    for prefix in ("git+", "git://", "ssh://", "https://", "http://", "git@"):
+        v = v.removeprefix(prefix)
+    v = v.replace("github.com:", "github.com/")
+    if v.startswith("github:"):
+        v = "github.com/" + v[len("github:"):]
+    elif v.count("/") == 1 and "." not in v.split("/")[0] and ":" not in v:
+        v = "github.com/" + v  # npm shorthand "user/repo"
+    v = v.split("#", 1)[0].removesuffix("/").removesuffix(".git")
+    parts = v.split("/")
+    return "/".join(parts[:3]) if len(parts) >= 3 else None
+
+
+def provenance_repository(name: str, version: str, version_meta: dict) -> str | None:
+    """Source repository named in the version's npm provenance (SLSA) attestation.
+
+    Reads the attestation statement npm stores; it does not re-verify the Sigstore
+    signature (npm checks that at publish time; `npm audit signatures` re-checks it).
+    Only the registry's own attestation endpoint is contacted, never a URL taken
+    from package metadata."""
+    if not ((version_meta.get("dist") or {}).get("attestations")):
+        return None
+    quoted = urllib.parse.quote(f"{name}@{version}", safe="@")
+    if name.startswith("@"):
+        quoted = "@" + quoted[1:].replace("/", "%2f", 1)
+    try:
+        doc = json.loads(_get(f"{registry_url()}/-/npm/v1/attestations/{quoted}", limit=5 * 1024 * 1024))
+    except (RegistryError, json.JSONDecodeError):
+        return None
+    for att in doc.get("attestations") or []:
+        if "slsa.dev/provenance" not in str(att.get("predicateType")):
+            continue
+        payload = ((att.get("bundle") or {}).get("dsseEnvelope") or {}).get("payload")
+        try:
+            statement = json.loads(base64.b64decode(payload))
+        except (TypeError, ValueError, json.JSONDecodeError):
+            continue
+        pred = statement.get("predicate") or {}
+        wf = ((pred.get("buildDefinition") or {}).get("externalParameters") or {}).get("workflow") or {}
+        repo = wf.get("repository") or ((pred.get("invocation") or {}).get("configSource") or {}).get("uri")
+        if repo:
+            return normalize_repo(repo)
+    return None
+
+
 def weekly_downloads(name: str) -> int | None:
     """Best effort: None when the downloads API is unreachable."""
     try:

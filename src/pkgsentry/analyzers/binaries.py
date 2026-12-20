@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import struct
 
 from ..context import ScanContext
@@ -35,5 +36,6 @@ def analyze(ctx: ScanContext) -> list[Finding]:
             sev, rule, msg = Severity.LOW, "prebuilt-native-addon", f"ships a prebuilt {k} native addon"
         else:
             sev, rule, msg = Severity.MEDIUM, "bundled-executable", f"ships a compiled {k} executable"
-        out.append(Finding(rule, Category.BINARY, sev, msg, file=path, install_time=install))
+        out.append(Finding(rule, Category.BINARY, sev, msg, file=path, install_time=install,
+                           snippet=hashlib.sha256(data).hexdigest()))
     return out
