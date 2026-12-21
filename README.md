@@ -37,7 +37,7 @@ pkgsentry lockfile package-lock.json --base old-lock.json   # only what a PR cha
 pkgsentry lockfile package-lock.json -f sarif -o results.sarif
 ```
 
-Exit code `0` = clean, `1` = a package reached `--fail-on` (default `block`), `2` = error. `--no-diff` skips downloading the previous release. Python 3.10+, **no dependencies**.
+Exit code `0` = clean, `1` = a package reached `--fail-on` (default `block`), `2` = error. `--no-diff` skips downloading the previous release. Python 3.11+, **no dependencies**.
 
 ### In GitHub pull requests
 

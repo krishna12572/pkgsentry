@@ -8,7 +8,7 @@ version = "0.2.0"
 description = "Detect malicious npm packages before you install them"
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = []  # deliberately none: a supply-chain scanner should not have a supply chain
 keywords = ["security", "supply-chain", "npm", "malware", "sast"]
 classifiers = [
@@ -35,10 +35,10 @@ markers = ["network: needs access to registry.npmjs.org"]
 
 [tool.ruff]
 line-length = 110
-target-version = "py310"
+target-version = "py311"
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.11"
 files = ["src/pkgsentry"]
 strict_optional = true
 warn_unused_ignores = true

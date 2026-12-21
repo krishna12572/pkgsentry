@@ -4,7 +4,7 @@ lockfile checks, scoring and SARIF output."""
 import io
 import json
 import tarfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 from conftest import make_tarball
@@ -116,7 +116,7 @@ def test_account_takeover_pattern():
     p = _packument({"1.0.0": "alice", "1.0.1": "alice", "1.0.2": "alice", "1.0.3": "mallory"},
                    {"1.0.3": "node steal.js"})
     ctx = ScanContext("lib", "1.0.3", {}, {}, version_meta=p["versions"]["1.0.3"], packument=p)
-    found = {f.rule for f in metadata.analyze(ctx, now=datetime(2025, 1, 1, tzinfo=timezone.utc))}
+    found = {f.rule for f in metadata.analyze(ctx, now=datetime(2025, 1, 1, tzinfo=UTC))}
     assert {"install-hook-added", "new-publisher"} <= found
 
 

@@ -10,7 +10,7 @@ malicious code itself is new and matches no known signature.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from ..context import ScanContext
 from ..models import Category, Finding, Severity
@@ -21,7 +21,7 @@ from .rules import BENIGN_HOOKS
 
 def _ts(value) -> datetime | None:
     try:
-        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return datetime.fromisoformat(str(value))  # 3.11+ parses the "Z" suffix itself
     except ValueError:
         return None
 
@@ -104,7 +104,7 @@ def analyze(ctx: ScanContext, now: datetime | None = None) -> list[Finding]:
     p = ctx.packument
     if not p:
         return []
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     out: list[Finding] = []
     times = p.get("time") or {}
     versions = p.get("versions") or {}
