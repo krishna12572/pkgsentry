@@ -10,6 +10,8 @@ cd pkgsentry
 pip install -e ".[dev]"
 ```
 
+CI installs its tools from `requirements/ci.txt`, which pins every package to an exact version and SHA-256 hash (`pip install --require-hashes`). If you change the `dev` dependencies in `pyproject.toml`, regenerate it with the command at the top of that file.
+
 Before opening a pull request, run the same checks as CI:
 
 ```bash
