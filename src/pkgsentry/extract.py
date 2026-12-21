@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import os
 import posixpath
+import re
 import tarfile
 import zlib
 from dataclasses import dataclass, field
@@ -34,16 +35,28 @@ class ExtractError(Exception):
     pass
 
 
+_DRIVE = re.compile(r"^[A-Za-z]:")
+
+
+def _escapes(path: str) -> bool:
+    """Absolute, Windows drive ('C:...') or parent-directory paths."""
+    return path.startswith(("/", "../")) or path == ".." or bool(_DRIVE.match(path))
+
+
 def _clean_path(raw: str) -> str | None:
-    """Normalise an archive path and drop the top directory ('package/' in npm)."""
+    """Normalise an archive path and drop the top directory ('package/' in npm).
+
+    The checks run both before and after the top directory is dropped: otherwise
+    'package/C:/x' would pass the first check and come out as the drive path 'C:/x'."""
     path = raw.replace("\\", "/")
-    if path.startswith("/") or (len(path) > 1 and path[1] == ":"):
+    if _escapes(path):
         return None
     norm = posixpath.normpath(path)
-    if norm == ".." or norm.startswith("../"):
+    if _escapes(norm):
         return None
     parts = norm.split("/", 1)
-    return parts[1] if len(parts) == 2 else parts[0]
+    clean = parts[1] if len(parts) == 2 else parts[0]
+    return None if _escapes(clean) or clean in ("", ".") else clean
 
 
 def _archive_finding(rule: str, sev: Severity, msg: str, name: str) -> Finding:

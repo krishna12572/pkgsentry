@@ -85,9 +85,17 @@ def test_hard_link_is_not_followed():
     assert not out.files and rules(out) == ["archive-link"]
 
 
-@pytest.mark.parametrize("name", ["/etc/cron.d/x", "C:/Windows/x.dll", "package/../../x"])
+@pytest.mark.parametrize("name", [
+    "/etc/cron.d/x", "C:/Windows/x.dll", "package/../../x",
+    "package/C:/Windows/x.dll",   # drive path that appeared once 'package/' was dropped
+    "x\\C:/Windows/x.dll",        # the same, written with a backslash
+    "package//etc/passwd",        # empty segment: normalises to 'package/etc/passwd', which is fine
+])
 def test_paths_outside_the_package_are_refused(name):
     out = read_tarball(_tar_with((_info(name, 1), b"x")))
+    if name == "package//etc/passwd":
+        assert set(out.files) == {"etc/passwd"}  # inside the package: allowed
+        return
     assert not out.files and rules(out) == ["archive-path-traversal"]
 
 
