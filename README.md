@@ -118,7 +118,8 @@ Pin actions to a full commit hash as above, not a tag: a tag can be moved to dif
 - **Trust the registry's manifest.** npm runs the install scripts from the registry metadata, not from the tarball's `package.json`. pkgsentry analyses the registry's copy and flags any difference.
 - **Score by distinct behaviour.** A noisy-OR over unique rules: fifty `require('http')` calls count once; one Discord webhook in an install script counts a lot.
 - **Fast without cutting corners.** Each rule lists keywords that every match must contain, so most files skip most regexes. `scripts/check_prefilter_equivalence.py` checks on real packages that this changes no result.
-- **Zero dependencies.** A supply-chain scanner should not bring its own supply chain.
+- **Hardened against its own input.** Archives, metadata and code are all attacker-controlled, so the readers are fuzz-tested (random and damaged archives, random code) and every regular expression is tested against worst-case input, so a crafted package cannot make a scan hang.
+- **Zero dependencies.** A supply-chain scanner should not bring its own supply chain. CI's own tools are installed from a hash-locked file.
 
 ## Evaluation
 
@@ -132,7 +133,7 @@ Pin actions to a full commit hash as above, not a tag: a tag can be moved to dif
 
 Earlier versions of the rules flagged several well-known packages. Each was investigated and fixed at the root cause, not by allow-listing: comment-aware matching (aws-sdk documents `~/.aws/credentials`), same-file correlation (SDK credential providers vs. HTTP clients in other files), semver-based release comparison (argon2), and tighter patterns (`requestbin` matched TypeScript's `apiRequestBinary`).
 
-**Detection** is covered by the test suite (`pytest -q`, 108 tests), including inert fixtures modelled on real attack patterns: install-time credential stealers, hidden base64 payloads, `curl | sh` hooks, typosquats, dependency-confusion probes and DNS beacons, obfuscated network code, worms, cryptominers, browser wallet drainers, hijacked releases, account takeovers, manifest confusion, path traversal, damaged archives and lockfile injection, plus the evasion techniques of split, encoded and dynamically required strings and code hidden behind regex literals. These fixtures reproduce attack *patterns*; pkgsentry has not yet been benchmarked against a dataset of real malicious packages (see Roadmap).
+**Detection** is covered by the test suite (`pytest -q`, 168 tests), including inert fixtures modelled on real attack patterns: install-time credential stealers, hidden base64 payloads, `curl | sh` hooks, typosquats, dependency-confusion probes and DNS beacons, obfuscated network code, worms, cryptominers, browser wallet drainers, hijacked releases, account takeovers, manifest confusion, path traversal, damaged archives and lockfile injection, plus the evasion techniques of split, encoded and dynamically required strings and code hidden behind regex literals. These fixtures reproduce attack *patterns*; pkgsentry has not yet been benchmarked against a dataset of real malicious packages (see Roadmap).
 
 ## Threat model and limits
 
@@ -167,6 +168,7 @@ If pkgsentry flags a live package, report it to npm (`npm` → *Report malware* 
 ```bash
 pip install -e ".[dev]"
 pytest -q --cov        # tests with a coverage report
+PKGSENTRY_FUZZ_EXAMPLES=20000 pytest tests/test_fuzz.py   # longer fuzzing run
 ruff check src tests scripts
 mypy                   # type checking
 ```
