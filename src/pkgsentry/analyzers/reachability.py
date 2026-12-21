@@ -15,7 +15,9 @@ import re
 INSTALL_HOOKS = ("preinstall", "install", "postinstall")
 RUNNABLE_EXTS = (".js", ".cjs", ".mjs", ".ts", ".sh", ".bash", ".ps1", ".bat", ".cmd", ".py")
 
-_SPLIT = re.compile(r"\s*(?:&&|\|\||;|\|)\s*")
+# Split on the operators alone and strip whitespace afterwards: a pattern with \s* on
+# both sides rescans a long run of spaces from every position (quadratic time).
+_SPLIT = re.compile(r"&&|\|\||;|\|")
 _REQUIRE = re.compile(
     r"""(?:require\s*\(\s*|import\s*\(\s*|\bfrom\s+|\bimport\s+)['"](\.{1,2}/[^'"]+)['"]"""
 )

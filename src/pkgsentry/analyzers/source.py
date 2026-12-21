@@ -41,9 +41,13 @@ BASE64_STRING = re.compile(r"""['"`]([A-Za-z0-9+/]{100,}={0,2})['"`]""")
 _TOKENS = re.compile(
     r"""'(?:\\.|[^'\\\n])*'?|"(?:\\.|[^"\\\n])*"?|`(?:\\.|[^`\\])*`?"""
     r"""|(//[^\n]*|/\*.*?(?:\*/|\Z))"""
-    r"""|(/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+/[a-z]*)""",
+    # The [...] class inside a regex literal is capped at 64 characters: unbounded, a
+    # crafted line like "/[/[/[..." made every "/" rescan the rest of the line (quadratic).
+    r"""|(/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n]){0,64}\]|[^/\\\n\[])+/[a-z]*)""",
     re.DOTALL,
 )
+COMMENT_SCAN_MAX = 1_000_000  # characters
+
 # A "/" starts a regex literal after these characters or keywords; after an
 # identifier, number, ")" or "]" it is division. (The same rule JS parsers use.)
 _REGEX_AFTER_CHARS = set("(,=:[!&|?{};+-*%~^<>\n")
@@ -254,7 +258,9 @@ def scan_text(path: str, text: str, install_time: bool, hidden: str | None = Non
     findings: list[Finding] = []
     bundle = not hidden and is_bundle(path, text)
     is_js = hidden or path.lower().endswith((".js", ".cjs", ".mjs", ".jsx", ".ts", ".cts", ".mts"))
-    spans = comment_spans(text) if is_js else []
+    # Comment detection only ever lowers severities, so skipping it on very large
+    # files is the safe direction: it bounds the cost of crafted input.
+    spans = comment_spans(text) if is_js and len(text) <= COMMENT_SCAN_MAX else []
     lower: str | None = None
     for rule in RULES:
         if rule.keywords:
